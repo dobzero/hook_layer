@@ -71,9 +71,9 @@ void * Relocator::reallocate_block(void *rx_func_addr, void *replace_func, const
     };
 
     auto *uint_rx_func = static_cast<uint32_t *>(rx_func_addr);
-    const auto addr_diff=reinterpret_cast<uintptr_t>(replace_func)-reinterpret_cast<uintptr_t>(rx_func_addr);
-    const auto type_install = trampoline.installation_type = [](const auto addr_length, const Arm64_Instruction &first_type) {
-        if (addr_length > -0x08000000 || addr_length <= 0x08000000) {
+    const auto addr_diff=reinterpret_cast<ssize_t>(replace_func)-reinterpret_cast<ssize_t>(rx_func_addr);
+    const auto type_install = trampoline.installation_type = [](const ssize_t addr_length, const Arm64_Instruction &first_type) {
+        if ((addr_length > -0x08000000) && (addr_length <= 0x08000000)) {
             if (first_type.type_!=InstructionType::B)
                 return I_T::LinkBranch;
             return I_T::FasterBranch;

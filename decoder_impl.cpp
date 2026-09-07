@@ -7,7 +7,7 @@ namespace hook_layer {
 InstructionType Decoder::get_instruction_type(const uint32_t inst) {
     if ((inst & 0x7C000000) == 0x14000000)
         return InstructionType::B;
-    if ((inst & 0x7C000000) == 0x94000000)
+    if ((inst & 0xFC000000) == 0x94000000)
         return InstructionType::BL;
     if ((inst & 0xFF000010) == 0x54000000)
         return InstructionType::B_COND;

@@ -22,7 +22,6 @@ struct Arm64_Instruction {
     InstructionType type_{};
     InstructionClassLevel class_level{};
 
-    uint32_t target_addr=0;
 };
 class Decoder {
 public:
@@ -32,7 +31,7 @@ public:
     static InstructionType get_instruction_type(uint32_t inst);
     static InstructionClassLevel get_instruction_class(InstructionType type);
 
-    std::pair<std::array<uint32_t, 5>, size_t> fix_instruction_with_pc(uint64_t from_pc, uint64_t to_pc) const;
+    [[nodiscard]] std::pair<std::array<uint32_t, 5>, size_t> fix_instruction_with_pc(uint64_t from_pc, uint64_t to_pc) const;
 
     Arm64_Instruction from_void(void * rx_func_addr) const;
 
@@ -85,7 +84,9 @@ class Hook {
 public:
     explicit Hook(size_t install_n_hooks);
 
-
+    auto install_hook_type(auto rx_func_addr, auto replace_func, auto trampoline) {
+        install_hook(reinterpret_cast<void *>(rx_func_addr), reinterpret_cast<void *>(replace_func), reinterpret_cast<void **>(&trampoline));
+    }
     bool install_hook(void * rx_func_addr, void * replace_func, void **trampoline);
     void remove_hook(void * rx_func_addr);
 private:

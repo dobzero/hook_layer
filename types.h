@@ -63,12 +63,15 @@ struct Trampoline_Info {
 
 class Relocator {
 public:
-    explicit Relocator(size_t min_size=30, size_t trampoline_size=30);
+    explicit Relocator(size_t min_size, size_t trampoline_size=4096);
 
     void resize();
     void * reallocate_block(void * rx_func_addr, void * replace_func, const Decoder & irs_addr, const std::string &func_addr_name);
 
     void erase_block(void * rx_func_addr);
+    [[nodiscard]] auto already_in(const std::string &trampoline_name) const {
+        return trampoline_map.contains(trampoline_name);
+    }
 
 private:
     void * get_trampoline(size_t tr_i=0);
@@ -85,7 +88,7 @@ public:
     explicit Hook(size_t install_n_hooks);
 
     auto install_hook_type(auto rx_func_addr, auto replace_func, auto trampoline) {
-        install_hook(reinterpret_cast<void *>(rx_func_addr), reinterpret_cast<void *>(replace_func), reinterpret_cast<void **>(&trampoline));
+        install_hook(reinterpret_cast<void *>(rx_func_addr), reinterpret_cast<void *>(replace_func), reinterpret_cast<void **>(trampoline));
     }
     bool install_hook(void * rx_func_addr, void * replace_func, void **trampoline);
     void remove_hook(void * rx_func_addr);

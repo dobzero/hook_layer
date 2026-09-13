@@ -5,10 +5,9 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <fcntl.h>
-#include <dlfcn.h>
 #include <elf.h>
 
-auto lookup_all_symbols = [](int library, void * lib_loaded, auto &&callback) {
+auto lookup_all_symbols = [](int library, auto &&callback) {
     struct stat st={};
     fstat(library, &st);
     auto *elf_hdr = reinterpret_cast<Elf64_Ehdr *>(mmap(nullptr, st.st_size, PROT_READ, MAP_PRIVATE, library, 0));
@@ -33,63 +32,91 @@ auto lookup_all_symbols = [](int library, void * lib_loaded, auto &&callback) {
         auto *str_table = reinterpret_cast<const char *>(elf_bytes + section->second->sh_offset);
         auto total_symbols = section->first->sh_size / section->first->sh_entsize;
 
+
         for (int i=0;i<total_symbols;i++) {
             const char *symbol_name = str_table + sym_table[i].st_name;
             if (strlen(symbol_name)==0)
                 continue;
-            auto * symbol_addr = dlsym(lib_loaded, symbol_name);
+            auto *sym_section = &sections[sym_table[i].st_shndx];
+            uint64_t symbol_address = sym_table[i].st_value;
+            bool file_offset = false;
+#if ANDROID
+            // the way what android map shared object is different, so we will look the offset first
+        auto *p_hdr = reinterpret_cast<const Elf64_Phdr *>(elf_bytes + elf_hdr->e_phoff);
+            for (int p=0;p<elf_hdr->e_phnum;p++) {
+                if (p_hdr[p].p_type!=PT_LOAD)
+                    continue;
+                if (p_hdr[p].p_vaddr+p_hdr[p].p_memsz == 0)
+                    continue;
 
-            callback(symbol_name, symbol_addr, sym_table[i].st_size);
+                if (sym_table[i].st_value > p_hdr[p].p_vaddr &&
+                        sym_table[i].st_value < (p_hdr[p].p_vaddr + p_hdr[p].p_memsz)) {
+
+                    symbol_address -= p_hdr[p].p_vaddr;
+                    symbol_address += p_hdr[p].p_offset;
+                    file_offset=true;
+                    break;
+                }
+            }
+#endif
+            if (!callback(symbol_name, symbol_address, sym_table[i].st_size, file_offset))
+                break;
         }
 
     };
+    if (sym_tab.first&&sym_tab.second)
+        lookup_next_symbols(&sym_tab);
+    if (dyn_sym_tab.first&&dyn_sym_tab.second)
+        lookup_next_symbols(&dyn_sym_tab);
 
     munmap(elf_hdr, st.st_size);
 };
 
-static uintptr_t Get_Lib(const char * lib_name) {
-    char buffer[10240];
-    char lib_so[255];
+BaseLibrary::BaseLibrary(const char *lib_name, bool preload_symbols) {
+    char library_path[1000]={};
+    char buffer[10240]={};
+    char lib_so[255]={};
     sprintf(lib_so, "lib%s.so", lib_name);
 
     while (*lib_name++)
         if (*lib_name == '/'|| *lib_name == '.')
-            return 0;
+            return;
 
-    for (size_t wait_time=100; wait_time*=10;) {
+    using namespace std::chrono_literals;
+    for (auto sleep_time{2s}; ; sleep_time+=2s) {
         FILE *fp=fopen("/proc/self/maps", "r");
         while (fgets(buffer, 10240, fp)) {
             if (strstr(buffer, lib_so)) {
-                if (strstr(buffer, "r-xp"))
-                    return strtoul(buffer, nullptr, 0x10);
+                if (!installed_lib_path) {
+                    strcpy(library_path, strchr(buffer, '/'));
+                    *strchr(library_path, '\n') = '\0';
+                    if (access(library_path, F_OK)==0)
+                        installed_lib_path.emplace(library_path);
+                }
+                if (strstr(buffer, "r-xp")) {
+                    valid_lib = strtoul(buffer, nullptr, 0x10);
+#if ANDROID
+                    memmove(buffer, strchr(buffer, ' ') + 1, 100);
+                    memmove(buffer, strchr(buffer, ' ')+1, 100);
+                    lib_text_offset=strtoul(buffer, nullptr, 0x10);
+#endif
+                }
             }
-            for(size_t i=0;i<10240;i++)*(buffer+i)='\0';
+            memset(buffer, 0, sizeof buffer);
         }
         fclose(fp);
-        std::this_thread::yield();
-    }
-    std::__libcpp_unreachable();
-}
-
-BaseLibrary::BaseLibrary(const char * package_name, const char *lib_name, bool preload_symbols) {
-    char library_path[1000];
-    for (size_t i=0;i<100;i++) {
-        sprintf(library_path,"/data/app/%s-%lu/lib/arm64/lib%s.so", package_name, i, lib_name);
-        if (access(library_path, F_OK)==0)
+        if (valid_lib)
             break;
+        std::this_thread::sleep_for(sleep_time);
     }
-    valid_lib=Get_Lib(lib_name);
-    if (!valid_lib)
-        return;
-    installed_lib_path = library_path;
-
-    if (!exists(installed_lib_path))
+    if (!valid_lib||!installed_lib_path)
         return;
 
-    lib_fd = open(installed_lib_path.c_str(), O_RDONLY);
-    lib_loaded = dlopen(installed_lib_path.c_str(), RTLD_LAZY);
-    lookup_all_symbols(lib_fd, lib_loaded, [&](const auto & symbol_name, const auto symbol_addr, const auto size) {
-        auto local = valid_lib+reinterpret_cast<uintptr_t>(symbol_addr);
+    lib_fd = open(installed_lib_path->c_str(), O_RDONLY);
+    if (!preload_symbols)
+        return;
+    lookup_all_symbols(lib_fd, [&](const auto & symbol_name, const auto symbol_addr, const auto size, const auto file_offset) {
+        auto local = valid_lib-static_cast<uintptr_t>(symbol_addr)-(file_offset?lib_text_offset:0);
 
         symbol_lookup.emplace(symbol_name, std::make_pair(reinterpret_cast<void *>(local), size));
         return true;
@@ -99,24 +126,26 @@ BaseLibrary::BaseLibrary(const char * package_name, const char *lib_name, bool p
 void * BaseLibrary::locate_addr_of(const char *locate_symbol) {
     if (symbol_lookup.contains(locate_symbol))
         return symbol_lookup[locate_symbol].first;
-    if (lib_fd==-1||!lib_loaded)
+    if (lib_fd==-1)
         return nullptr;
 
-    lookup_all_symbols(lib_fd, lib_loaded, [&](const auto & symbol_name, const auto & symbol_addr, const auto size){
-        if (symbol_lookup.contains(symbol_name))
-            return true;
-
-        auto local = valid_lib+reinterpret_cast<uintptr_t>(symbol_addr);
-        symbol_lookup.emplace(symbol_name, std::make_pair(reinterpret_cast<void *>(local), size));
-
-        // stop when the locate_symbo has found
-        return std::string_view{symbol_name} != locate_symbol;
+    lookup_all_symbols(lib_fd, [&](const auto & symbol_name, const auto symbol_addr, const auto size, const auto file_offset){
+        if (!symbol_lookup.contains(symbol_name)) {
+            auto local = valid_lib+static_cast<uintptr_t>(symbol_addr)-(file_offset?lib_text_offset:0);
+            symbol_lookup.emplace(symbol_name,std::make_pair(reinterpret_cast<void *>(local), size));
+            // stop when the locate_symbo has found
+            if (std::string_view{symbol_name} != locate_symbol)
+                return true;
+            return false;
+        }
+        return true;
     });
+    if (auto symbol_it = symbol_lookup.find(locate_symbol); symbol_it != symbol_lookup.end())
+        return symbol_it->second.first;
 
     return nullptr;
 }
 
 BaseLibrary::~BaseLibrary() {
     close(lib_fd);
-    dlclose(lib_loaded);
 }

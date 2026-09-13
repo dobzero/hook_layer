@@ -86,7 +86,7 @@ Arm64_Instruction Decoder::from_void(void *rx_func_addr) const {
 
 Decoder::Decoder(uint64_t pc, uint32_t *addr, const size_t size) {
     const auto span_addr = std::span(addr, size);
-    this->decoded_instructions.reserve(size);
+    this->decoded_instructions.reserve(size); // ret not included
     for (const auto &instruction_type : span_addr) {
         const auto type = get_instruction_type(instruction_type);
         const auto type_class = get_instruction_class(type);

@@ -2,7 +2,7 @@
 
 #include <unordered_map>
 #include <filesystem>
-#include <stdint.h>
+#include <cstdint>
 #include <string>
 
 class BaseLibrary {

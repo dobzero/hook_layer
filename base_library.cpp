@@ -41,7 +41,7 @@ auto lookup_all_symbols = [](int library, auto &&callback) {
             uint64_t symbol_address = sym_table[i].st_value;
             bool file_offset = false;
 #if ANDROID
-            // the way what android map shared object is different, so we will look the offset first
+            // the way that android maps shared objects is different, so we will look at the offset first
         auto *p_hdr = reinterpret_cast<const Elf64_Phdr *>(elf_bytes + elf_hdr->e_phoff);
             for (int p=0;p<elf_hdr->e_phnum;p++) {
                 if (p_hdr[p].p_type!=PT_LOAD)
@@ -93,6 +93,7 @@ BaseLibrary::BaseLibrary(const char *lib_name, bool preload_symbols) {
                     if (access(library_path, F_OK)==0)
                         installed_lib_path.emplace(library_path);
                 }
+                // android 9.0 maps so inside offset 0, but... this is useful by now and beyond android 11+
                 if (strstr(buffer, "r-xp")) {
                     valid_lib = strtoul(buffer, nullptr, 0x10);
 #if ANDROID
@@ -133,7 +134,7 @@ void * BaseLibrary::locate_addr_of(const char *locate_symbol) {
         if (!symbol_lookup.contains(symbol_name)) {
             auto local = valid_lib+static_cast<uintptr_t>(symbol_addr)-(file_offset?lib_text_offset:0);
             symbol_lookup.emplace(symbol_name,std::make_pair(reinterpret_cast<void *>(local), size));
-            // stop when the locate_symbo has found
+            // stop when the locate_symbol has found
             if (std::string_view{symbol_name} != locate_symbol)
                 return true;
             return false;

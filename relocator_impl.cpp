@@ -28,9 +28,6 @@ void Relocator::resize() {
     capacity=size;
 }
 
-
-using I_T=InstallationType;
-
 auto modify_rwx_address_for_store_data=[](auto func_addr, bool execute) {
     const auto memory_page = reinterpret_cast<uintptr_t>(func_addr)&0xFFFFFFFFFFFFF000;
 
@@ -44,35 +41,34 @@ auto modify_rwx_address_for_store_data=[](auto func_addr, bool execute) {
 static auto install_hook(const InstallationType type, uint32_t *in_func, const uintptr_t target, auto &&callback) {
     uint64_t pc = target;
 
-    callback(in_func[0], reinterpret_cast<uint64_t>(in_func), pc);
+    size_t in_index=0;
+    auto modify_origin = [&](const uint32_t emplace_value) {
+        auto * target_origin = &in_func[in_index++];
+        callback(*target_origin, reinterpret_cast<uintptr_t>(target_origin), pc);
+        pc += 4;
+        *target_origin=emplace_value;
+    };
+
     modify_rwx_address_for_store_data(in_func, false);
+    if (type!=InstallationType::ArbitraryBranch) {
+        modify_origin(0xA9BF7BFD); // stp x29, x30, [sp, #-16]!
+        modify_origin(0x910003FD); // mov x29, sp
+        auto from_pc = reinterpret_cast<intptr_t>(in_func);
+        modify_origin(BL(static_cast<intptr_t>(target)-from_pc-8 /* 8 because this bl instruction place + next pc instruction address */ ));
 
-    switch (type) {
-        case I_T::FasterBranch: {
-            auto from_pc = reinterpret_cast<intptr_t>(in_func);
-            in_func[0]=B(static_cast<intptr_t>(target)-from_pc); // target - pc
-            break;
+        modify_origin(0x910003BF); // mov sp, x29
+        modify_origin(0xA8C17BFD); // ldp x29, x30, [sp], #16
+        modify_origin(0xD65F03C0); // ret
+    } else {
+        modify_origin(MOVZ_X16_low16(target));
+
+        for(size_t i=1;i<4;i++) {
+            modify_origin (MOVK_X16(target >> (i * 16), i * 16));
         }
-        case I_T::LinkBranch: {
-            auto from_pc = reinterpret_cast<intptr_t>(in_func);
-            in_func[0]=BL(static_cast<intptr_t>(target)-from_pc);
-            break;
-        }
-        case I_T::ArbitraryBranch: {
-            for(size_t i=1;i<5;i++) {
-                    callback(in_func[i], reinterpret_cast<uint64_t>(in_func)+i, pc += 4);
-            }
-            in_func[0]= MOVZ_X16_low16(target);
 
-            for(size_t i=1;i<4;i++)
-                in_func[i]= MOVK_X16(target >> (i * 16), i * 16);
-
-            in_func[4]= BR_X16();
-
-            break;
-        }
-        default: break;
+        modify_origin( BR_X16());
     }
+
     modify_rwx_address_for_store_data(in_func, true); // also flushes the i-cache
 }
 
@@ -90,15 +86,14 @@ void * Relocator::reallocate_block(void *rx_func_addr, void *replace_func, const
     const auto type_install = trampoline.installation_type = [](const intptr_t addr_length, const Arm64_Instruction &first_type) {
         if ((addr_length >= -0x08000000) && (addr_length <= 0x07FFFFFC)) {
             if (first_type.type_!=InstructionType::B)
-                return I_T::LinkBranch;
-            return I_T::FasterBranch;
+                return InstallationType::LinkBranch;
         }
-        return I_T::ArbitraryBranch;
+        return InstallationType::ArbitraryBranch;
     }(addr_diff, irs_addr.from_void(rx_func_addr));
 
     size_t rx_length=0; // next valid instruction
     install_hook(type_install, uint_rx_func, reinterpret_cast<uintptr_t>(replace_func), [&trampoline, &rx_length, &irs_addr](const auto instruction, const auto from_pc, const auto target_pc) {
-        if (const auto [inst, size]=irs_addr.fix_instruction_with_pc(from_pc, target_pc); size) {
+        if (const auto [inst, size]=irs_addr.fix_instruction_with_pc(instruction, from_pc, target_pc); size) {
             trampoline.emplace_backup(instruction);
             for (const auto &inst_ : std::span(inst.data(), size)) {
                 trampoline.emplace_back(inst_);
@@ -107,11 +102,13 @@ void * Relocator::reallocate_block(void *rx_func_addr, void *replace_func, const
         }
     });
     uint32_t * rx_func_next_addr=uint_rx_func+rx_length;
+    uint64_t arbitrary_count=0;
     install_hook(InstallationType::ArbitraryBranch, static_cast<uint32_t *>(trampoline.begin)+trampoline.length,
-        reinterpret_cast<uintptr_t>(rx_func_next_addr), []([[maybe_unused]] const auto instruction, [[maybe_unused]] const auto from_pc, [[maybe_unused]] const auto target_pc) {
-
+        reinterpret_cast<uintptr_t>(rx_func_next_addr), [&](const auto instruction, const auto from_pc, const auto target_pc) {
+            if (instruction==0&&from_pc&&target_pc)
+                arbitrary_count++;
         });
-    trampoline.length+=5;
+    trampoline.length+=arbitrary_count;
 
     return trampoline.begin;
 }
@@ -126,6 +123,7 @@ void Relocator::erase_block(void *rx_func_addr) {
             modify_rwx_address_for_store_data(modified_func, false);
             for (const auto inst:std::span(trampoline->second.backup.data(), trampoline->second.backup_length))
                 *modified_func++=inst; // restore original function
+            modified_func-=trampoline->second.backup_length;
             modify_rwx_address_for_store_data(modified_func, true);
         }
         trampoline_map.erase(trampoline);

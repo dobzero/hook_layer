@@ -31,14 +31,13 @@ public:
     static InstructionType get_instruction_type(uint32_t inst);
     static InstructionClassLevel get_instruction_class(InstructionType type);
 
-    [[nodiscard]] std::pair<std::array<uint32_t, 5>, size_t> fix_instruction_with_pc(uint64_t from_pc, uint64_t to_pc) const;
+    [[nodiscard]] std::pair<std::array<uint32_t, 5>, size_t> fix_instruction_with_pc(uint32_t instruction, uint64_t from_pc, uint64_t to_pc) const;
 
     Arm64_Instruction from_void(void * rx_func_addr) const;
 
     std::unordered_map<uint64_t, Arm64_Instruction> decoded_instructions;
 };
 enum class InstallationType {
-    FasterBranch,
     LinkBranch,
     ArbitraryBranch,
 };
@@ -48,7 +47,7 @@ struct Trampoline_Info {
     size_t length; // count of instructions used by this trampoline
     void * origin; // allow uninstall later
 
-    std::array<uint8_t, 20> backup;
+    std::array<uint32_t, 20> backup;
     size_t backup_length;
 
     InstallationType installation_type;

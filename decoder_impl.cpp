@@ -54,7 +54,7 @@ InstructionClassLevel Decoder::get_instruction_class(const InstructionType type)
     return InstructionClassLevel::Normal;
 }
 
-std::pair<std::array<uint32_t, 5>, size_t> Decoder::fix_instruction_with_pc(const uint64_t from_pc, const uint64_t to_pc) const {
+std::pair<std::array<uint32_t, 5>, size_t> Decoder::fix_instruction_with_pc(const uint32_t instruction, const uint64_t from_pc, const uint64_t to_pc) const {
     std::array<uint32_t, 5> result={};
     size_t size=0;
 
@@ -66,7 +66,12 @@ std::pair<std::array<uint32_t, 5>, size_t> Decoder::fix_instruction_with_pc(cons
     if (inst_it->second.class_level!=InstructionClassLevel::Normal) {
         switch (inst_it->second.type_) {
             case InstructionType::B: {
-                result[size++]=B(to_pc);
+                auto offset = static_cast<int64_t>(instruction & 0x03FFFFFF);
+                if (offset & (1 << 25))
+                    offset |= ~0x03FFFFFFLL;
+                offset <<= 2;
+
+                result[size++]=B(static_cast<int64_t>(to_pc) + offset);
                 break;
             }
             default: {}

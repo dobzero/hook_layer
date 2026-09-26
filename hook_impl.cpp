@@ -23,7 +23,7 @@ bool hook_layer::Hook::install_hook(void *rx_func_addr, void *replace_func, void
                 }
             }
         }
-        if (strlen(info.dli_sname))
+        if (info.dli_sname)
             return std::format("{}", info.dli_sname);
         return std::format("{:X}", reinterpret_cast<uintptr_t>(rx_func_addr));
     }();

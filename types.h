@@ -62,7 +62,7 @@ struct Trampoline_Info {
 
 class Relocator {
 public:
-    explicit Relocator(size_t min_size, size_t trampoline_size=4096);
+    explicit Relocator(size_t min_size, size_t trampoline_size=4096*2);
 
     void resize();
     void * reallocate_block(void * rx_func_addr, void * replace_func, const Decoder & irs_addr, const std::string &func_addr_name);

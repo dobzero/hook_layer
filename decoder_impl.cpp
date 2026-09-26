@@ -1,8 +1,8 @@
-#include "types.h"
-#include <span>
-
 #include "encoder.h"
+#include "types.h"
 
+#include <span>
+#include <cassert>
 namespace hook_layer {
 InstructionType Decoder::get_instruction_type(const uint32_t inst) {
     if ((inst & 0x7C000000) == 0x14000000)
@@ -21,14 +21,14 @@ InstructionType Decoder::get_instruction_type(const uint32_t inst) {
             return InstructionType::TBNZ;
         return InstructionType::TBZ;
     }
-    if ((inst & 0x9F000000) == 0x10000000)
-        return InstructionType::ADR;
     if ((inst & 0x9F000000) == 0x90000000)
         return InstructionType::ADRP;
-    if ((inst & 0x3B000000) == 0x18000000)
-        return InstructionType::LDR;
+    if ((inst & 0x9F000000) == 0x10000000)
+        return InstructionType::ADR;
     if ((inst & 0xFF000000) == 0x98000000)
         return InstructionType::LDRSW;
+    if ((inst & 0x3B000000) == 0x18000000)
+        return InstructionType::LDR;
 
     return InstructionType::Other;
 }
@@ -54,7 +54,7 @@ InstructionClassLevel Decoder::get_instruction_class(const InstructionType type)
     return InstructionClassLevel::Normal;
 }
 
-std::pair<std::array<uint32_t, 5>, size_t> Decoder::fix_instruction_with_pc(const uint32_t instruction, const uint64_t from_pc, const uint64_t to_pc) const {
+std::pair<std::array<uint32_t, 5>, size_t> Decoder::fix_instruction_with_pc(uint32_t instruction, const uint64_t from_pc, const uint64_t to_pc) const {
     std::array<uint32_t, 5> result={};
     size_t size=0;
 
@@ -64,18 +64,9 @@ std::pair<std::array<uint32_t, 5>, size_t> Decoder::fix_instruction_with_pc(cons
     }
 
     if (inst_it->second.class_level!=InstructionClassLevel::Normal) {
-        switch (inst_it->second.type_) {
-            case InstructionType::B: {
-                auto offset = static_cast<int64_t>(instruction & 0x03FFFFFF);
-                if (offset & (1 << 25))
-                    offset |= ~0x03FFFFFFLL;
-                offset <<= 2;
 
-                result[size++]=B(static_cast<int64_t>(to_pc) + offset);
-                break;
-            }
-            default: {}
-        }
+        assert(get_instruction_type(instruction) == inst_it->second.type_);
+        result[size++]=instruction;
     } else {
         result[size++]=inst_it->second.inst_arch;
     }

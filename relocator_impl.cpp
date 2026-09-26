@@ -25,7 +25,7 @@ void Relocator::resize() {
         return;
     }
     trampolines=trs;
-    capacity=size;
+    capacity=trampoline_size;
 }
 
 auto modify_rwx_address_for_store_data=[](auto func_addr, bool execute) {
@@ -34,8 +34,7 @@ auto modify_rwx_address_for_store_data=[](auto func_addr, bool execute) {
     auto protection = PROT_READ | PROT_EXEC | (!execute?PROT_WRITE:0);
     mprotect(reinterpret_cast<void *>(memory_page), 8096, protection);
     if (execute)
-        __builtin___clear_cache(
-                reinterpret_cast<char *>(memory_page), reinterpret_cast<char *>(memory_page + 8096));
+        __builtin___clear_cache(reinterpret_cast<char *>(memory_page), reinterpret_cast<char *>(memory_page + 8096));
 };
 
 static auto install_hook(const InstallationType type, uint32_t *in_func, const uintptr_t target, auto &&callback) {
